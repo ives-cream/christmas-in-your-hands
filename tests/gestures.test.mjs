@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {handState,spreadFromHands,insideTarget,safeWish} from '../docs/gestures.mjs';
+function palm({fist=false,pinch=false,scale=1,dx=0}={}){const p=Array.from({length:21},()=>({x:.5,y:.6}));p[0]={x:.5,y:.9};p[9]={x:.5,y:.55};for(const [tip,pip]of[[8,6],[12,10],[16,14],[20,18]]){p[pip]={x:.5+(tip-14)*.014,y:.5};p[tip]={x:p[pip].x,y:fist?.72:.22}}p[4]=pinch?{...p[8]}:{x:.2,y:.55};return p.map(v=>({x:v.x*scale+dx,y:v.y*scale}))}
+test('open palm and fist remain distinct across hand sizes',()=>{for(const scale of [.3,.7,1]){assert.equal(handState(palm({scale})).open,true);assert.equal(handState(palm({scale})).fist,false);assert.equal(handState(palm({scale,fist:true})).fist,true)}});
+test('pinch uses relative hand size, rather than fixed pixel distance',()=>{for(const scale of [.3,1]){assert.equal(handState(palm({pinch:true,scale})).pinch,true);assert.equal(handState(palm({scale})).pinch,false)}});
+test('mirrored pointer tracks toward the visible hand',()=>{const a=handState(palm()),b=handState(palm({dx:.1}));assert.ok(b.x<a.x)});
+test('two-hand distance clamps gathering and full expansion',()=>{assert.equal(spreadFromHands({x:.5,y:.5},{x:.55,y:.5}),0);assert.equal(spreadFromHands({x:.1,y:.5},{x:.9,y:.5}),1);assert.ok(spreadFromHands({x:.3,y:.5},{x:.7,y:.5})>0)});
+test('star only accepts release within its capture radius',()=>{assert.equal(insideTarget({x:10,y:10},{x:12,y:13},5),true);assert.equal(insideTarget({x:10,y:10},{x:100,y:100},5),false)});
+test('wish handles empty input and limits complete unicode characters',()=>{assert.equal(safeWish(null),'');assert.equal(safeWish('  聖誕快樂  '),'聖誕快樂');assert.equal(Array.from(safeWish('🎄'.repeat(90))).length,60);assert.equal(safeWish('<script>'),'<script>')});
+
+test('V gesture needs only index and middle extended, so an open palm cannot take a photo',()=>{const v=palm();v[4]={x:.15,y:.6};v[16].y=.72;v[20].y=.72;assert.equal(handState(v).victory,true);assert.equal(handState(palm()).victory,false);assert.equal(handState(palm({fist:true})).victory,false)});
+const {HandTracker,coverPoint,smileScore}=await import('../docs/gestures.mjs');
+test('hand ownership survives model result ordering changes',()=>{const tracker=new HandTracker();const first=tracker.update([{x:.2,y:.5},{x:.8,y:.5}],100);const second=tracker.update([{x:.78,y:.49},{x:.22,y:.51}],175);assert.equal(second[0].id,first[1].id);assert.equal(second[0].player,1);assert.equal(second[1].id,first[0].id);assert.equal(second[1].player,0)});
+test('lost hands expire rather than assigning their old identity indefinitely',()=>{const tracker=new HandTracker();const a=tracker.update([{x:.2,y:.5}],100)[0];tracker.update([],200);const b=tracker.update([{x:.2,y:.5}],1000)[0];assert.notEqual(a.id,b.id)});
+test('mirror coordinates account for cover cropping on portrait screens',()=>{const p=coverPoint({x:.5,y:.5},640,480,390,844);assert.equal(p.x,195);assert.equal(p.y,422);assert.ok(coverPoint({x:0,y:.5},640,480,390,844).x<0)});
+test('smile reads both smile coefficients and handles missing faces',()=>{assert.equal(smileScore([]),0);assert.equal(smileScore([{categories:[{categoryName:'mouthSmileLeft',score:.8},{categoryName:'mouthSmileRight',score:.6}]}]),.7);assert.equal(smileScore([{categories:[{categoryName:'jawOpen',score:1}]}]),0)});
+test('a closed fist is not treated as a decoration pinch',()=>{const l=palm({fist:true});l[4]={...l[8]};const h=handState(l);assert.equal(h.fist,true);assert.equal(h.pinch,false)});
+
+test('single index gesture supplies mirrored orientation and ignores translation and scale',()=>{const l=palm();l[12].y=.72;l[16].y=.72;l[20].y=.72;const a=handState(l);assert.equal(a.pointing,true);assert.equal(a.victory,false);const b=handState(l.map(p=>({x:p.x*.5+.1,y:p.y*.5+.2})));assert.ok(Math.abs(a.dialAngle-b.dialAngle)<1e-10);const leaned=l.map(p=>({...p}));leaned[8].x+=.1;assert.ok(handState(leaned).dialAngle<a.dialAngle);assert.equal(handState(palm()).pointing,false);assert.equal(handState(palm({fist:true})).pointing,false)});

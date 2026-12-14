@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {CircleGesture,OpenHandsBurst,coastSpin} from '../docs/motion-engine.mjs';
+function draw(detector,{direction=1,radius=.13,noise=0}={}){const events=[];for(let i=0;i<=48;i++){const a=i/32*Math.PI*2*direction;const e=detector.push({x:.6+Math.cos(a)*radius+Math.sin(i*4)*noise,y:.5+Math.sin(a)*radius+Math.cos(i*3)*noise},100+i*75);if(e)events.push(e)}return events}
+test('clockwise circles yield positive rotation, counterclockwise yields negative',()=>{const cw=draw(new CircleGesture());const ccw=draw(new CircleGesture(),{direction:-1});assert.ok(cw.length>0);assert.ok(ccw.length>0);assert.ok(cw.every(e=>e.direction===1&&e.delta>0));assert.ok(ccw.every(e=>e.direction===-1&&e.delta<0));assert.ok(cw.reduce((n,e)=>n+e.delta,0)>Math.PI*2)});
+test('ordinary back-and-forth waving does not rotate the tree',()=>{const c=new CircleGesture();for(let i=0;i<80;i++){const result=c.push({x:.5+Math.sin(i*.25)*.2,y:.5+Math.sin(i*.8)*.006},i*75);assert.equal(result,null)}});
+test('small stationary hand jitter cannot be mistaken for a circle',()=>{assert.equal(draw(new CircleGesture(),{radius:.009}).length,0)});
+test('reasonable tracking noise does not prevent a real circle',()=>{assert.ok(draw(new CircleGesture(),{noise:.004}).length>0)});
+test('a lost hand resets the trajectory rather than joining two partial circles',()=>{const c=new CircleGesture();for(let i=0;i<12;i++){const a=i/32*Math.PI*2;c.push({x:.5+Math.cos(a)*.13,y:.5+Math.sin(a)*.13},i*75)}assert.equal(c.push({x:.63,y:.5},2500),null);assert.equal(c.progress,0)});
+test('coasting decays equally over different frame rates',()=>{let a=3,b=3;for(let i=0;i<60;i++)a=coastSpin(a,1/60);for(let i=0;i<30;i++)b=coastSpin(b,1/30);assert.ok(Math.abs(a-b)<1e-10);assert.ok(a<.16)});
+const pair=d=>[{x:.5-d/2,y:.5,open:true,pinch:false},{x:.5+d/2,y:.5,open:true,pinch:false}];
+test('fireworks need near hands held briefly then opened, and enforce a cooldown',()=>{const b=new OpenHandsBurst();assert.equal(b.update(pair(.1),100),false);assert.equal(b.update(pair(.1),350),false);assert.equal(b.update(pair(.55),500),true);assert.equal(b.update(pair(.1),600),false);assert.equal(b.update(pair(.1),900),false);assert.equal(b.update(pair(.55),1000),false)});
+test('merely starting with hands apart cannot trigger fireworks',()=>{const b=new OpenHandsBurst();for(let i=1;i<20;i++)assert.equal(b.update(pair(.55),i*100),false)});
+test('decorating pinch and a long tracking loss disarm fireworks',()=>{const b=new OpenHandsBurst();b.update(pair(.1),100);b.update(pair(.1),350);b.update([],1000);assert.equal(b.update(pair(.55),1100),false);assert.equal(b.update(pair(.1).map(h=>({...h,pinch:true})),1200),false)});
+
+test('small finger circles start reacting before a full circle is complete',()=>{const c=new CircleGesture(),events=[];for(let i=0;i<12;i++){const a=i/18*Math.PI*2;const e=c.push({x:.5+Math.cos(a)*.014,y:.5+Math.sin(a)*.014},100+i*45);if(e)events.push({e,at:i*45})}assert.ok(events.length>0);assert.ok(events[0].at<500);assert.ok(events[0].e.radius<.02)});
+test('precise mode remains available without making easy mode wait',()=>{const c=new CircleGesture({sensitivity:'precise'});for(let i=0;i<12;i++){const a=i/18*Math.PI*2;assert.equal(c.push({x:.5+Math.cos(a)*.014,y:.5+Math.sin(a)*.014},100+i*45),null)}c.configure('easy');assert.equal(c.sensitivity,'easy');assert.equal(c.points.length,0)});
+const {ActiveCircleHand}=await import('../docs/motion-engine.mjs');
+test('the moving finger can rotate while the other hand rests in view',()=>{const pick=new ActiveCircleHand();const h=(id,x)=>({id,pinch:false,fist:false,victory:false,index:{x,y:.5}});pick.update([h(1,.2),h(2,.6)],0);const chosen=pick.update([h(1,.2),h(2,.63)],350);assert.equal(chosen.id,2);assert.equal(pick.update([h(2,.65),h(1,.2)],420).id,2)});
+test('easy fireworks do not require holding the hands together',()=>{const b=new OpenHandsBurst();assert.equal(b.update(pair(.12),100),false);assert.equal(b.update(pair(.38),180),true)});
+
+const {FingerDial}=await import('../docs/motion-engine.mjs');
+const dialHand=(angle,id=1)=>({id,pointing:true,pinch:false,fist:false,victory:false,dialAngle:angle});
+test('a tiny wrist turn responds on the next frame without completing a circle',()=>{const d=new FingerDial();assert.equal(d.update(dialHand(0),100),null);const e=d.update(dialHand(.045),150);assert.ok(e.delta>.2);assert.equal(e.source,'dial');assert.equal(e.direction,1);assert.equal(d.update(dialHand(0),200).direction,-1)});
+test('stationary finger jitter stays inside the dial dead zone',()=>{const d=new FingerDial();d.update(dialHand(0),100);for(let i=1;i<40;i++)assert.equal(d.update(dialHand(Math.sin(i)*.012),100+i*50),null)});
+test('hand replacement, loss, and gesture changes rebase without a rotation jump',()=>{const d=new FingerDial();d.update(dialHand(0),100);assert.equal(d.update(dialHand(.3,2),150),null);assert.equal(d.update(dialHand(.5,2),800),null);assert.equal(d.update({...dialHand(.55,2),pinch:true},850),null);assert.equal(d.update(dialHand(.6,2),900),null);assert.equal(d.update(null,950),null);assert.equal(d.update(dialHand(-.6,2),1000),null)});
+test('dial wraps across the angle boundary in the correct direction and rejects implausible jumps',()=>{const d=new FingerDial();d.update(dialHand(Math.PI-.03),100);const e=d.update(dialHand(-Math.PI+.03),150);assert.ok(e.delta>0&&e.delta<.4);assert.equal(d.update(dialHand(0),200),null)});
+test('a pointing finger takes priority over a resting open palm',()=>{const pick=new ActiveCircleHand();const resting={id:1,index:{x:.2,y:.5},open:true};pick.update([resting],100);assert.equal(pick.update([resting,{...dialHand(0,2),index:{x:.7,y:.5}}],150).id,2)});

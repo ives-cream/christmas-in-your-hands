@@ -1,0 +1,14 @@
+{
+  "name": "christmas-in-your-hands",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "掌心聖誕：輕鬆手勢互動粒子聖誕樹與北極遊樂場",
+  "scripts": {
+    "test": "node --test tests/*.mjs",
+    "start": "python3 -m http.server 5173 --directory docs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
